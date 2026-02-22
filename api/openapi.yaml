@@ -58,6 +58,8 @@ components:
           description: Temperature reading in Celsius
           example: 21.5
           type: number
+          # custom AJV keyword, this needs x-prefix to avoid being rejected by OpenAPI validators
+          x-realisticTemperature: true 
         windSpeed:
           description: Wind speed in m/s
           example: 5.4

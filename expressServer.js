@@ -14,6 +14,7 @@ const bodyParser = require('body-parser');
 const OpenApiValidator = require('express-openapi-validator');
 const logger = require('./logger');
 const config = require('./config');
+const { AjvOptions } = require('express-openapi-validator/dist/framework/ajv/options');
 
 function loadOpenApiSpec(openApiYamlPath) {
   const raw = fs.readFileSync(openApiYamlPath, 'utf8');
@@ -55,21 +56,38 @@ class ExpressServer {
     const ajv = new Ajv({ allErrors: true, strict: false });
     addFormats(ajv);
 
+    /* Task 4: add a custom AJV keyword for validating realistic temperature values
+        before schema compilation */
+    // it must ensure temperature is between -90 and 60 celsius degrees
+    ajv.addKeyword({
+      keyword: 'x-realisticTemperature',
+      type: 'number',
+      /* schema refers here to the value given to the keyword in schema (true in this case),
+         data is the actual value being validated */
+      validate: function realisticTemperature (schema, data) {
+        if (!schema) return true // accept validation if the keyword is set to false 
+          const valid = data >= -90 && data <= 60; 
+          if (!valid) {
+            realisticTemperature.errors = [{
+              keyword: 'x-realisticTemperature',
+              message: 'temperature must be between -90 and 60 celsius degrees',
+              params: { error: 'out of allowed range' } 
+            }]
+        }
+        return valid;
+      }
+    })
+
     const validateWeather = ajv.compile(weatherSchema);
 
-    const weatherValidateMw = (req, res, next) => {
+    const weatherValidateMiddleware = (req, res, next) => {
+      // log the execution of the middleware
+      console.log('AJV middleware executed');
       const ok = validateWeather(req.body);
 
-      const t = req.body?.temperature;
-      if (ok && typeof t === 'number' && (t < -60 || t > 60)) {
-        return res.status(400).json({
-          error: "VALIDATION_FAILED",
-          message: "temperature must be between -60 and 60",
-          details: [{ path: "/temperature", message: "out of allowed range" }]
-        });
-      }
-
-      if (!ok) {
+       if (!ok) {
+        // log the error
+        console.log('Execution is stopped due to validation errors:', validateWeather.errors);
         return res.status(400).json({
           error: "VALIDATION_FAILED",
           message: "Invalid weather payload",
@@ -80,10 +98,45 @@ class ExpressServer {
         });
       }
 
+      // Task 3: add custom validation rules for specific city codes
+      const cityCode = req.body?.cityCode;
+      if (cityCode == 'DXB'&& req.body.temperature <= 0) {
+         // log the error
+        console.log('Execution is stopped due to validation errors')
+        return res.status(400).json({
+          error: "VALIDATION_FAILED",
+          message: "temperature must be above 0 for city code DXB",
+          details: [{ path: "/temperature", message: "temperature must be above 0 for city code DXB" }]
+        })
+      }
+      if (cityCode == 'HEL' && (req.body.temperature < -40 || req.body.temperature > 40)) {
+         // log the error
+        console.log('Execution is stopped due to validation errors');
+        return res.status(400).json({
+          error: "VALIDATION_FAILED",
+          message: "temperature must be between -40 and 40 for city code HEL",
+          details: [{ path: "/temperature", message: "temperature must be between -40 and 40 for city code HEL" }]
+        })
+      }
+
+      /* temperature validation is now handled by the custom AJV keyword, 
+        so we can remove the old validation logic here 
+
+      const t = req.body?.temperature;
+      if (ok && typeof t === 'number' && (t < -60 || t > 60)) {
+        return res.status(400).json({
+          error: "VALIDATION_FAILED",
+          message: "temperature must be between -60 and 60",
+          details: [{ path: "/temperature", message: "out of allowed range" }]
+        });
+      }
+
+      */
       next();
     };
 
-    this.app.post('/weather', weatherValidateMw);
+    // for step D test this line gets commented out and moved after the OpenApiValidator middleware
+    this.app.post('/weather', weatherValidateMiddleware);
 
 
     // Simple test to see that the server is up and responding
@@ -109,6 +162,9 @@ class ExpressServer {
         validateRequests: false 
       }),
     );
+
+    /* new place for testing Step D: change middleware order to have the validation middleware after the OpenApiValidator
+    this.app.post('/weather', weatherValidateMiddleware); */
   }
 
   launch() {
